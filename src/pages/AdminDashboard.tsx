@@ -56,8 +56,16 @@ export default function AdminDashboard({ restrictedMode }: { restrictedMode?: st
   }, [selectedYear, selectedSemester]);
 
   const fetchTeachers = async () => {
-    const { data } = await supabase.from('teachers').select('*').order('name');
-    if (data) setTeachers(data);
+    try {
+      const { data, error } = await supabase.from('teachers').select('*').order('name');
+      if (error) {
+        console.error('Error al obtener lista de docentes:', error);
+      } else if (data) {
+        setTeachers(data);
+      }
+    } catch (err) {
+      console.error('Excepción al cargar docentes:', err);
+    }
   };
 
   const fetchAllPreviousWorkshops = async () => {
@@ -297,11 +305,14 @@ export default function AdminDashboard({ restrictedMode }: { restrictedMode?: st
     if (!newTitle || !newTeacherId) return;
 
     try {
+      const selectedT = teachers.find(t => t.id === newTeacherId);
+      const teacherName = selectedT ? selectedT.name : 'Sin Asignar';
       const { error } = await supabase
         .from('workshops')
         .insert([{
           title: newTitle,
           teacher_id: newTeacherId,
+          teacher: teacherName,
           description: newDescription,
           schedule: newSchedule,
           capacity: newCapacity,
@@ -423,22 +434,28 @@ export default function AdminDashboard({ restrictedMode }: { restrictedMode?: st
   const [courseStudents, setCourseStudents] = useState<any[]>([]);
   const [courseLoading, setCourseLoading] = useState(false);
   const [courseCounts, setCourseCounts] = useState<Record<string, number>>({});
+  const [courseGradedCounts, setCourseGradedCounts] = useState<Record<string, number>>({});
 
   // Fetch course counts when Resumen Cursos tab is selected
   const fetchCourseCounts = async () => {
     const { data } = await supabase
       .from('enrollments')
-      .select('course, workshops!inner(year, semester)')
+      .select('course, final_grade, workshops!inner(year, semester)')
       .eq('workshops.year', selectedYear)
       .eq('workshops.semester', selectedSemester);
     if (data) {
       const counts: Record<string, number> = {};
+      const gradedCounts: Record<string, number> = {};
       data.forEach((e: any) => {
         if (e.course) {
           counts[e.course] = (counts[e.course] || 0) + 1;
+          if (e.final_grade && e.final_grade.trim() !== '') {
+            gradedCounts[e.course] = (gradedCounts[e.course] || 0) + 1;
+          }
         }
       });
       setCourseCounts(counts);
+      setCourseGradedCounts(gradedCounts);
     }
   };
 
@@ -446,10 +463,10 @@ export default function AdminDashboard({ restrictedMode }: { restrictedMode?: st
     setCourseLoading(true);
     setCourseStudents([]);
     try {
-      // Get enrollments for this course with workshop info
+      // Get enrollments for this course with workshop info and grades
       const { data: enrollments } = await supabase
         .from('enrollments')
-        .select('id, student_name, student_rut, course, workshops!inner(title, year, semester)')
+        .select('id, student_name, student_rut, course, subject, final_grade, grade_observation, workshops!inner(title, year, semester)')
         .eq('course', course)
         .eq('workshops.year', selectedYear)
         .eq('workshops.semester', selectedSemester)
@@ -477,7 +494,11 @@ export default function AdminDashboard({ restrictedMode }: { restrictedMode?: st
           id: e.id,
           name: e.student_name,
           rut: e.student_rut,
+          course: e.course,
           workshop: (e.workshops as any)?.title || 'Sin taller',
+          subject: e.subject || '',
+          final_grade: e.final_grade || '',
+          grade_observation: e.grade_observation || '',
           presences,
           absences,
           total,
@@ -490,6 +511,37 @@ export default function AdminDashboard({ restrictedMode }: { restrictedMode?: st
       console.error('Error fetching course data:', error);
     } finally {
       setCourseLoading(false);
+    }
+  };
+
+  const downloadCourseCSV = (courseName: string, students: any[]) => {
+    try {
+      const rows = students.map((s, idx) => ({
+        '#': idx + 1,
+        'Estudiante': s.name,
+        'RUT': s.rut,
+        'Curso': courseName,
+        'Taller Asignado': s.workshop,
+        'Clases Presente': s.presences,
+        'Clases Ausente': s.absences,
+        'Total Clases': s.total,
+        '% Asistencia': `${s.percentage}%`,
+        'Nota Final': s.final_grade ? (isNaN(parseFloat(s.final_grade)) ? s.final_grade : parseFloat(s.final_grade).toFixed(1)) : '',
+        'Observación / Asignatura': s.grade_observation || s.subject || ''
+      }));
+
+      const csv = Papa.unparse(rows);
+      const blob = new Blob(["\uFEFF" + csv], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `Resumen_${courseName.replace(/\s+/g, '_')}_${selectedYear}_S${selectedSemester}.csv`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+    } catch (err) {
+      console.error(err);
+      alert('Error generando CSV del curso');
     }
   };
 
@@ -1275,16 +1327,30 @@ export default function AdminDashboard({ restrictedMode }: { restrictedMode?: st
                       {isExpanded ? <ChevronUp size={20} /> : <ChevronDown size={20} />}
                       {course}
                     </span>
-                    <span style={{
-                      fontSize: '0.875rem',
-                      fontWeight: 400,
-                      backgroundColor: isExpanded ? 'rgba(255,255,255,0.2)' : 'rgba(14, 165, 233, 0.1)',
-                      color: isExpanded ? 'white' : 'var(--color-primary)',
-                      padding: '0.25rem 0.75rem',
-                      borderRadius: '999px'
-                    }}>
-                      {count} estudiantes
-                    </span>
+                    <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
+                      {courseGradedCounts[course] !== undefined && courseGradedCounts[course] > 0 && (
+                        <span style={{
+                          fontSize: '0.8rem',
+                          fontWeight: 500,
+                          backgroundColor: isExpanded ? 'rgba(255,255,255,0.25)' : 'rgba(16, 185, 129, 0.12)',
+                          color: isExpanded ? 'white' : 'var(--color-success)',
+                          padding: '0.25rem 0.65rem',
+                          borderRadius: '999px'
+                        }}>
+                          {courseGradedCounts[course]} calificados
+                        </span>
+                      )}
+                      <span style={{
+                        fontSize: '0.875rem',
+                        fontWeight: 400,
+                        backgroundColor: isExpanded ? 'rgba(255,255,255,0.2)' : 'rgba(14, 165, 233, 0.1)',
+                        color: isExpanded ? 'white' : 'var(--color-primary)',
+                        padding: '0.25rem 0.75rem',
+                        borderRadius: '999px'
+                      }}>
+                        {count} estudiantes
+                      </span>
+                    </div>
                   </button>
 
                   {/* Expanded Student List */}
@@ -1292,7 +1358,7 @@ export default function AdminDashboard({ restrictedMode }: { restrictedMode?: st
                     <div style={{ borderTop: '1px solid var(--color-border)' }}>
                       {courseLoading ? (
                         <div style={{ padding: '2rem', textAlign: 'center', color: 'var(--color-text-light)' }}>
-                          Cargando datos de asistencia...
+                          Cargando datos de asistencia y calificaciones...
                         </div>
                       ) : courseStudents.length === 0 ? (
                         <div style={{ padding: '2rem', textAlign: 'center', color: 'var(--color-text-light)' }}>
@@ -1310,6 +1376,8 @@ export default function AdminDashboard({ restrictedMode }: { restrictedMode?: st
                                 <th style={{ padding: '0.75rem 1rem', textAlign: 'center', fontSize: '0.8rem', textTransform: 'uppercase', color: 'var(--color-text-light)', letterSpacing: '0.05em' }}>Presente</th>
                                 <th style={{ padding: '0.75rem 1rem', textAlign: 'center', fontSize: '0.8rem', textTransform: 'uppercase', color: 'var(--color-text-light)', letterSpacing: '0.05em' }}>Ausente</th>
                                 <th style={{ padding: '0.75rem 1rem', textAlign: 'center', fontSize: '0.8rem', textTransform: 'uppercase', color: 'var(--color-text-light)', letterSpacing: '0.05em' }}>Asistencia</th>
+                                <th style={{ padding: '0.75rem 1rem', textAlign: 'center', fontSize: '0.8rem', textTransform: 'uppercase', color: 'var(--color-text-light)', letterSpacing: '0.05em' }}>Nota Final</th>
+                                <th style={{ padding: '0.75rem 1rem', textAlign: 'left', fontSize: '0.8rem', textTransform: 'uppercase', color: 'var(--color-text-light)', letterSpacing: '0.05em' }}>Observación / Asignatura</th>
                               </tr>
                             </thead>
                             <tbody>
@@ -1336,29 +1404,97 @@ export default function AdminDashboard({ restrictedMode }: { restrictedMode?: st
                                         {s.percentage}%
                                       </div>
                                     </td>
+                                    <td style={{ padding: '0.75rem 1rem', textAlign: 'center' }}>
+                                      {s.final_grade && s.final_grade.trim() !== '' ? (
+                                        <div style={{
+                                          display: 'inline-block',
+                                          padding: '0.25rem 0.65rem',
+                                          borderRadius: '6px',
+                                          backgroundColor: parseFloat(s.final_grade) >= 4.0 ? 'rgba(16, 185, 129, 0.12)' : 'rgba(239, 68, 68, 0.12)',
+                                          color: parseFloat(s.final_grade) >= 4.0 ? 'var(--color-success)' : 'var(--color-danger)',
+                                          fontWeight: 700,
+                                          fontSize: '0.9rem'
+                                        }}>
+                                          {isNaN(parseFloat(s.final_grade)) ? s.final_grade : parseFloat(s.final_grade).toFixed(1)}
+                                        </div>
+                                      ) : (
+                                        <span style={{ color: 'var(--color-text-light)', fontSize: '0.875rem' }}>-</span>
+                                      )}
+                                    </td>
+                                    <td style={{ padding: '0.75rem 1rem', fontSize: '0.85rem' }}>
+                                      {s.grade_observation || s.subject ? (
+                                        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.2rem' }}>
+                                          {s.grade_observation && (
+                                            <span style={{ color: 'var(--color-text)', fontWeight: 500 }}>{s.grade_observation}</span>
+                                          )}
+                                          {s.subject && s.subject !== s.grade_observation && (
+                                            <span style={{ fontSize: '0.75rem', color: 'var(--color-text-light)' }}>
+                                              {s.grade_observation ? `Asignatura: ${s.subject}` : s.subject}
+                                            </span>
+                                          )}
+                                        </div>
+                                      ) : (
+                                        <span style={{ color: 'var(--color-text-light)', fontSize: '0.875rem' }}>-</span>
+                                      )}
+                                    </td>
                                   </tr>
                                 );
                               })}
                             </tbody>
                           </table>
                           {/* Course summary bar */}
-                          <div style={{
-                            display: 'flex',
-                            justifyContent: 'flex-end',
-                            gap: '2rem',
-                            padding: '0.75rem 1rem',
-                            backgroundColor: 'rgba(0,0,0,0.02)',
-                            borderTop: '2px solid var(--color-border)',
-                            fontSize: '0.875rem',
-                            fontWeight: 500
-                          }}>
-                            <span>Total: <strong>{courseStudents.length}</strong> estudiantes</span>
-                            <span>Promedio asistencia: <strong>
-                              {courseStudents.length > 0
-                                ? Math.round(courseStudents.reduce((sum, s) => sum + s.percentage, 0) / courseStudents.length)
-                                : 0}%
-                            </strong></span>
-                          </div>
+                          {(() => {
+                            const gradedList = courseStudents.filter(s => s.final_grade && !isNaN(parseFloat(s.final_grade)));
+                            const avgGrade = gradedList.length > 0
+                              ? (gradedList.reduce((sum, s) => sum + parseFloat(s.final_grade), 0) / gradedList.length).toFixed(1)
+                              : null;
+                            return (
+                              <div style={{
+                                display: 'flex',
+                                justifyContent: 'space-between',
+                                alignItems: 'center',
+                                flexWrap: 'wrap',
+                                gap: '1rem',
+                                padding: '0.75rem 1.5rem',
+                                backgroundColor: 'rgba(0,0,0,0.02)',
+                                borderTop: '2px solid var(--color-border)',
+                                fontSize: '0.875rem',
+                                fontWeight: 500
+                              }}>
+                                <button
+                                  type="button"
+                                  onClick={() => downloadCourseCSV(course, courseStudents)}
+                                  className="btn-accent"
+                                  style={{
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    gap: '0.5rem',
+                                    padding: '0.4rem 0.85rem',
+                                    fontSize: '0.8rem',
+                                    background: 'white',
+                                    border: '1px solid var(--color-border)',
+                                    borderRadius: '6px',
+                                    cursor: 'pointer',
+                                    fontWeight: 600
+                                  }}
+                                >
+                                  <Download size={15} /> Descargar CSV del Curso
+                                </button>
+                                <div style={{ display: 'flex', gap: '1.5rem', flexWrap: 'wrap', alignItems: 'center' }}>
+                                  <span>Total: <strong>{courseStudents.length}</strong> estudiantes</span>
+                                  <span>Promedio asistencia: <strong>
+                                    {courseStudents.length > 0
+                                      ? Math.round(courseStudents.reduce((sum, s) => sum + s.percentage, 0) / courseStudents.length)
+                                      : 0}%
+                                  </strong></span>
+                                  <span>Calificados: <strong>{gradedList.length} / {courseStudents.length}</strong></span>
+                                  {avgGrade && (
+                                    <span>Promedio notas: <strong style={{ color: parseFloat(avgGrade) >= 4.0 ? 'var(--color-success)' : 'var(--color-danger)' }}>{avgGrade}</strong></span>
+                                  )}
+                                </div>
+                              </div>
+                            );
+                          })()}
                         </div>
                       )}
                     </div>
@@ -1554,8 +1690,20 @@ export default function AdminDashboard({ restrictedMode }: { restrictedMode?: st
                     value={w.teacher_id || ''} 
                     onChange={async (e) => {
                       const newTeacherId = e.target.value;
-                      const { error } = await supabase.from('workshops').update({ teacher_id: newTeacherId || null }).eq('id', w.id);
-                      if (!error) fetchWorkshops();
+                      const selectedTeacher = teachers.find(t => t.id === newTeacherId);
+                      const teacherName = selectedTeacher ? selectedTeacher.name : 'Sin Asignar';
+                      const { error } = await supabase
+                        .from('workshops')
+                        .update({ 
+                          teacher_id: newTeacherId || null,
+                          teacher: teacherName 
+                        })
+                        .eq('id', w.id);
+                      if (error) {
+                        alert('Error al asignar docente: ' + error.message);
+                      } else {
+                        fetchWorkshops();
+                      }
                     }}
                     style={{ padding: '0.25rem', border: '1px solid var(--color-border)', borderRadius: '4px' }}
                   >

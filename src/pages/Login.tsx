@@ -13,6 +13,7 @@ export default function Login() {
 
     if (username.toLowerCase() === 'admin') {
       if (password === 'adminjec') {
+        await supabase.auth.signOut();
         navigate('/admin');
         return;
       }
@@ -20,6 +21,7 @@ export default function Login() {
 
     if (username.toLowerCase() === 'profejefe') {
       if (password === 'jec2026') {
+        await supabase.auth.signOut();
         navigate('/profejefe');
         return;
       } else {

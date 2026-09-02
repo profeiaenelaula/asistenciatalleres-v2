@@ -1,5 +1,6 @@
 import { BrowserRouter as Router, Routes, Route, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { LogOut } from 'lucide-react';
+import { supabase } from './lib/supabase';
 import Login from './pages/Login';
 import TeacherDashboard from './pages/TeacherDashboard';
 import AdminDashboard from './pages/AdminDashboard';
@@ -10,8 +11,12 @@ function MainLayout() {
   const navigate = useNavigate();
   const isLoginPage = location.pathname === '/login' || location.pathname === '/';
 
-  const handleLogout = () => {
-    // Para el mock simplemente redirigimos al login
+  const handleLogout = async () => {
+    try {
+      await supabase.auth.signOut();
+    } catch (err) {
+      console.error('Error al cerrar sesión:', err);
+    }
     navigate('/login');
   };
 
