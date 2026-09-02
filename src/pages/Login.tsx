@@ -19,7 +19,7 @@ export default function Login() {
       }
     }
 
-    if (username.toLowerCase() === 'profejefe') {
+    if (username.toLowerCase() === 'profejefe' || username.toLowerCase() === 'docentes') {
       if (password === 'jec2026') {
         await supabase.auth.signOut();
         navigate('/profejefe');
