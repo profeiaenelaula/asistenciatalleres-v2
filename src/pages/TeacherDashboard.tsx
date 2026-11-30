@@ -249,6 +249,20 @@ export default function TeacherDashboard() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  const getStudentAttendanceStats = (enrollmentId: string) => {
+    let total = 0;
+    let present = 0;
+    pastRecords.forEach(record => {
+      const match = record.studentRecords.find(sr => sr.id === enrollmentId);
+      if (match) {
+        total++;
+        if (match.status === 'present') present++;
+      }
+    });
+    const percentage = total > 0 ? Math.round((present / total) * 100) : null;
+    return { present, total, percentage };
+  };
+
   const handleSaveGrades = async () => {
     if (!selectedWorkshop) return;
     setSaved(true);
@@ -512,15 +526,37 @@ export default function TeacherDashboard() {
                 <tr style={{ borderBottom: '2px solid var(--color-border)' }}>
                   <th style={{ padding: '0.75rem 1rem', textAlign: 'left' }}>Estudiante</th>
                   <th style={{ padding: '0.75rem 1rem', textAlign: 'left' }}>RUT</th>
+                  <th style={{ padding: '0.75rem 1rem', textAlign: 'center', width: '140px' }}>% Asistencia</th>
                   <th style={{ padding: '0.75rem 1rem', textAlign: 'center', width: '120px' }}>Nota Final</th>
                   <th style={{ padding: '0.75rem 1rem', textAlign: 'left' }}>Observación (Opcional)</th>
                 </tr>
               </thead>
               <tbody>
-                {students.map((student, index) => (
+                {students.map((student, index) => {
+                  const { present, total, percentage } = getStudentAttendanceStats(student.enrollment_id);
+                  const attendanceColor =
+                    percentage === null
+                      ? 'var(--color-text-light)'
+                      : percentage >= 85
+                        ? 'var(--color-success)'
+                        : percentage >= 70
+                          ? '#d97706'
+                          : 'var(--color-danger)';
+
+                  return (
                   <tr key={student.id} style={{ borderBottom: '1px solid var(--color-border)' }}>
                     <td style={{ padding: '0.75rem 1rem', fontWeight: 500 }}>{student.name}</td>
                     <td style={{ padding: '0.75rem 1rem', color: 'var(--color-text-light)' }}>{student.rut}</td>
+                    <td style={{ padding: '0.75rem 1rem', textAlign: 'center' }}>
+                      {percentage !== null ? (
+                        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', lineHeight: 1.2 }}>
+                          <span style={{ fontWeight: 700, color: attendanceColor }}>{percentage}%</span>
+                          <span style={{ fontSize: '0.75rem', color: 'var(--color-text-light)' }}>({present}/{total})</span>
+                        </div>
+                      ) : (
+                        <span style={{ color: 'var(--color-text-light)', fontSize: '0.875rem' }}>Sin registros</span>
+                      )}
+                    </td>
                     <td style={{ padding: '0.75rem 1rem' }}>
                       <input 
                         type="number" 
@@ -549,7 +585,8 @@ export default function TeacherDashboard() {
                       />
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>
